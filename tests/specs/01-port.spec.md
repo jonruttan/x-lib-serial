@@ -48,6 +48,24 @@ r
 ---
     ('io 'io 'io 'io)
 
+### an open port refuses another open as in use, and takes one once closed
+
+A macOS pseudo-terminal takes the claim and refuses nobody, so there the
+refusal is checked on a serial port, outside the suite.
+
+```x
+(def p (spec-pty))
+(def port (Serial open (rest p) 9600))
+(def try (fn (_) (guard (e (Err text e)) (Serial close (Serial open (rest p) 9600)) "opened")))
+(def second (try))
+(Serial close port)
+(def third (try))
+(File close (first p))
+(list (match (os-darwin? #t) (#t (Str8 includes? "in use by another program" second))) third)
+```
+---
+    (#t "opened")
+
 ## lines
 
 ### a pseudo-terminal has none: lines is nil and line! declines

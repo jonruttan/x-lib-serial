@@ -11,7 +11,8 @@
 ; speed both ways, 8 data bits, no parity and one stop bit, with no flow
 ; control, the modem lines ignored, and every byte passed through as it
 ; is in both directions.  Reads then wait again: a program polls before
-; it reads.
+; it reads.  An open port is claimed with TIOCEXCL until it is closed, so a
+; second program is refused it rather than given some of its bytes.
 ;
 ; The settings it had are kept, and put back when it is closed, all but
 ; HUPCL, which stays off: closing the port leaves DTR and RTS as they
@@ -24,8 +25,9 @@
 ; does not put its argument where the kernel reads it.  The requests are
 ; Darwin's sys/ttycom.h, TIOCMGET _IOR('t', 106, int), TIOCMBIS
 ; _IOW('t', 108, int) and TIOCMBIC _IOW('t', 107, int), and Linux's
-; asm-generic/ioctls.h, 0x5415, 0x5416 and 0x5417.  The line bits are the
-; same on both: ttycom.h's TIOCM_DTR 0002, TIOCM_RTS 0004, TIOCM_CTS 0040,
+; asm-generic/ioctls.h, 0x5415, 0x5416 and 0x5417.  TIOCEXCL and TIOCNXCL
+; are _IO('t', 13) and _IO('t', 14), and 0x540C and 0x540D.  The line bits
+; are the same on both: ttycom.h's TIOCM_DTR 0002, TIOCM_RTS 0004, TIOCM_CTS 0040,
 ; TIOCM_CAR 0100, TIOCM_RNG 0200 and TIOCM_DSR 0400, octal, as
 ; asm-generic/termios.h has them in hex.  A break is tcsendbreak's.
 
@@ -40,6 +42,9 @@
 (def %sp-tiocmget (match (os-darwin? 0x4004746a) (#t 0x5415)))
 (def %sp-tiocmbis (match (os-darwin? 0x8004746c) (#t 0x5416)))
 (def %sp-tiocmbic (match (os-darwin? 0x8004746b) (#t 0x5417)))
+(def %sp-tiocexcl (match (os-darwin? 0x2000740d) (#t 0x540c)))
+(def %sp-tiocnxcl (match (os-darwin? 0x2000740e) (#t 0x540d)))
+(def %sp-ebusy 16)   ; EBUSY, the same number on both
 (def %sp-bits
   (list (pair (lit dtr) 0x2) (pair (lit rts) 0x4) (pair (lit cts) 0x20)
         (pair (lit dsr) 0x100) (pair (lit cd) 0x40) (pair (lit ri) 0x80)))
@@ -62,15 +67,31 @@
 
 (def %sp-refuse (fn (_ path text) (Err raise (lit io) (Str8 append path ": " text) ())))
 
+; ioctl REQUEST on FD with a 4-byte word W: whether it was taken.
+(def %sp-ioctl
+  (fn (_ fd request w)
+    (def id (syscall-id (lit ioctl)))
+    (match ((< id 0) #f) (#t (<= 0 (Sys %sign-fold (syscall id fd request w)))))))
+
+; The port claimed, or given up: while it is claimed the kernel refuses
+; another open of it, root's aside.  Two readers of one port each take
+; some of its bytes.  A device that has no claim to give is opened as it
+; is; a macOS pseudo-terminal takes one and refuses nobody.
+(def %sp-claim! (fn (_ fd) (%sp-ioctl fd %sp-tiocexcl 0)))
+(def %sp-unclaim! (fn (_ fd) (%sp-ioctl fd %sp-tiocnxcl 0)))
+
 (def %sp-open
   (fn (_ path baud)
     (match ((%sp-baud? baud) ()) (#t (%sp-refuse path "no such speed")))
     (def fd (File open path (list (lit rdwr) (lit noctty) (lit nonblock))))
-    (match ((< fd 0) (%sp-refuse path "cannot open")) (#t ()))
+    (match ((< fd 0) (%sp-refuse path (match ((= (Err errno-of fd) %sp-ebusy) "in use by another program")
+                                             (#t "cannot open"))))
+           (#t ()))
     (def saved (Term settings fd))
     (match ((null? saved) (do (File close fd) (%sp-refuse path "not a terminal"))) (#t ()))
+    (%sp-claim! fd)
     (match ((Term modes! fd (%sp-modes baud)) ())
-           (#t (do (File close fd) (%sp-refuse path "settings refused"))))
+           (#t (do (%sp-unclaim! fd) (File close fd) (%sp-refuse path "settings refused"))))
     (Sys nonblock! fd #f)
     (pair fd saved)))
 
@@ -78,13 +99,8 @@
   (fn (_ port)
     (Term setting! (rest port) (lit hupcl) #f)
     (Term apply! (first port) (rest port))
+    (%sp-unclaim! (first port))
     (File close (first port))))
-
-; ioctl REQUEST on FD with a 4-byte word W: whether it was taken.
-(def %sp-ioctl
-  (fn (_ fd request w)
-    (def id (syscall-id (lit ioctl)))
-    (match ((< id 0) #f) (#t (<= 0 (Sys %sign-fold (syscall id fd request w)))))))
 
 (def %sp-word (fn (_) ((fn (_ w) (do (mem-set (str->ptr w) 0 8) w)) (str-make 8))))
 
@@ -122,12 +138,12 @@
   (static
     (method open (self (param path STRING "The device, as /dev/ttyUSB0 or /dev/cu.usbserial-A105QHUK")
                        (param baud INTEGER "The speed, one of (Term bauds)"))
-      (doc "The port at PATH opened and set to BAUD 8N1, raw, no flow control, the modem lines ignored and HUPCL off: (FD . SAVED), SAVED the settings it had. Raises a label 'io naming PATH when BAUD is no speed, or PATH cannot be opened, is not a terminal, or will not take the settings."
+      (doc "The port at PATH opened and set to BAUD 8N1, raw, no flow control, the modem lines ignored and HUPCL off, and claimed, so that until it is closed another open of it is refused, but for root: (FD . SAVED), SAVED the settings it had. Raises a label 'io naming PATH when BAUD is no speed, or PATH cannot be opened, is in use by another program, is not a terminal, or will not take the settings."
         (returns PAIR "The port")
         (sample "(Serial open \"/dev/ttyUSB0\" 9600)" "(5 . SETTINGS)"))
       (%sp-open path baud))
     (method close (self (param port PAIR "A port, as open answers it"))
-      (doc "PORT given back: the settings it had, HUPCL off so DTR and RTS stay as they are, then closed."
+      (doc "PORT given back: the settings it had, HUPCL off so DTR and RTS stay as they are, its claim dropped, then closed."
         (returns ANY "nil")
         (see open))
       (%sp-close port))

@@ -11,7 +11,9 @@ no entry. It sets a port through x-lang's `Term` (`x/repl/term`).
   - `open` sets the port to the speed both ways, 8 data bits, no parity,
     one stop bit, no flow control, the modem lines ignored, and every byte
     passed as it is. It answers `(FD . SAVED)`, or raises a label `io`
-    naming the device.
+    naming the device. The port is claimed until it is closed (TIOCEXCL):
+    opening it again, from any program but root's, is refused, and
+    `open` says it is in use.
   - `close` puts the settings back, all but HUPCL, which stays off, so
     closing leaves DTR and RTS as they are and never resets a board wired
     to them.
