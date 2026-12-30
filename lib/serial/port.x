@@ -16,8 +16,9 @@
 ;
 ; The settings it had are kept, and put back when it is closed, all but
 ; HUPCL, which stays off: closing the port leaves DTR and RTS as they
-; are, so closing never resets a board wired to them.  Opening it raises
-; DTR and RTS, as the kernel does for every open.
+; are, so closing does not reset a board wired to them.  Opening it can:
+; the kernel raises both on every open, and an FTDI adapter's driver first
+; resets the adapter, which drops them (Linux's ftdi_sio.h, "Reset SIO").
 ;
 ; A port's modem lines are read with TIOCMGET and set with TIOCMBIS and
 ; TIOCMBIC.  ioctl goes as a syscall, as x/repl/term's measure reaches
@@ -138,7 +139,7 @@
   (static
     (method open (self (param path STRING "The device, as /dev/ttyUSB0 or /dev/cu.usbserial-A105QHUK")
                        (param baud INTEGER "The speed, one of (Term bauds)"))
-      (doc "The port at PATH opened and set to BAUD 8N1, raw, no flow control, the modem lines ignored and HUPCL off, and claimed, so that until it is closed another open of it is refused, but for root: (FD . SAVED), SAVED the settings it had. Raises a label 'io naming PATH when BAUD is no speed, or PATH cannot be opened, is in use by another program, is not a terminal, or will not take the settings."
+      (doc "The port at PATH opened and set to BAUD 8N1, raw, no flow control, the modem lines ignored and HUPCL off, and claimed, so that until it is closed another open of it is refused, but for root: (FD . SAVED), SAVED the settings it had. Opening can reset a board wired to DTR or RTS, however the port was last closed. Raises a label 'io naming PATH when BAUD is no speed, or PATH cannot be opened, is in use by another program, is not a terminal, or will not take the settings."
         (returns PAIR "The port")
         (sample "(Serial open \"/dev/ttyUSB0\" 9600)" "(5 . SETTINGS)"))
       (%sp-open path baud))
