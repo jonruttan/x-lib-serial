@@ -11,9 +11,11 @@ no entry. It sets a port through x-lang's `Term` (`x/repl/term`).
   - `open` sets the port to the speed both ways, 8 data bits, no parity,
     one stop bit, no flow control, the modem lines ignored, and every byte
     passed as it is. It answers `(FD . SAVED)`, or raises a label `io`
-    naming the device.
+    naming the device. The port is claimed until it is closed (TIOCEXCL):
+    opening it again, from any program but root's, is refused, and
+    `open` says it is in use.
   - `close` puts the settings back, all but HUPCL, which stays off, so
-    closing leaves DTR and RTS as they are and never resets a board wired
+    closing leaves DTR and RTS as they are and does not reset a board wired
     to them.
   - `lines` answers the modem lines that are on, of `dtr`, `rts`, `cts`,
     `dsr`, `cd` and `ri`; nil on a pseudo-terminal, which has none.
@@ -28,9 +30,11 @@ no entry. It sets a port through x-lang's `Term` (`x/repl/term`).
   (Serial close port))
 ```
 
-Opening a port raises DTR and RTS, as the kernel does for every open, so a
-board that resets on one of them resets when it is opened, unless the last
-close left the line up.
+Opening a port can reset a board wired to DTR or RTS, however the port was
+last closed. The kernel raises both lines on every open, and an FTDI
+adapter's driver, on Linux and macOS alike, first resets the adapter, which
+drops them. Nothing `open` can set prevents it: such a board is safe only
+while one program keeps the port open, or with the line disconnected.
 
 ## Using it
 
